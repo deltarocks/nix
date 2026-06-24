@@ -374,6 +374,11 @@ std::optional<std::filesystem::path> SSHMaster::startMaster()
         args.push_back(OS_STR("-v"));
     addCommonSSHOpts(args, state->socketPath);
 
+    AutoCloseFD nullFD = openNullFD();
+#ifdef _WIN32
+    windows::setHandleInheritability(nullFD.get(), true);
+#endif
+
     state->sshMaster = spawnProgram(
         {
             .program = sshProgram(),
@@ -383,7 +388,9 @@ std::optional<std::filesystem::path> SSHMaster::startMaster()
             .dieWithParent = false,
         },
         std::to_array<FdRedirection>({
+            {.from = nullFD.get(), .to = FdRedirection::stdInput},
             {.from = out.writeSide.get(), .to = FdRedirection::stdOut},
+            {.from = logFD != INVALID_DESCRIPTOR ? logFD : nullFD.get(), .to = FdRedirection::stdError},
         }));
 
 #ifndef _WIN32
