@@ -594,13 +594,33 @@ std::optional<AwsCredentials> UnixDerivationBuilderImpl::preResolveAwsCredential
 }
 #endif
 
-void UnixDerivationBuilderImpl::startChild()
+UnixDerivationBuilderImpl::RunChildArgs UnixDerivationBuilderImpl::makeRunChildArgs()
 {
     RunChildArgs args{
 #if NIX_WITH_AWS_AUTH
         .awsCredentials = preResolveAwsCredentials(),
 #endif
     };
+
+    if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+        try {
+            args.netrcData = readFile(fileTransferSettings.netrcFile.get());
+        } catch (SystemError &) {
+        }
+
+        if (auto & caFile = fileTransferSettings.caFile.get())
+            try {
+                args.caFileData = readFile(*caFile);
+            } catch (SystemError &) {
+            }
+    }
+
+    return args;
+}
+
+void UnixDerivationBuilderImpl::startChild()
+{
+    RunChildArgs args = makeRunChildArgs();
 
     pid = startProcess([this, args = std::move(args)]() {
         openSlave();
@@ -918,25 +938,14 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
            different uid and/or in a sandbox). */
         BuiltinBuilderContext ctx{
             .drv = drv,
+            .netrcData = std::move(args.netrcData),
+            .caFileData = std::move(args.caFileData),
             .hashedMirrors = settings.getLocalSettings().hashedMirrors,
             .tmpDirInSandbox = tmpDirInSandbox(),
 #if NIX_WITH_AWS_AUTH
             .awsCredentials = args.awsCredentials,
 #endif
         };
-
-        if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
-            try {
-                ctx.netrcData = readFile(fileTransferSettings.netrcFile.get());
-            } catch (SystemError &) {
-            }
-
-            if (auto & caFile = fileTransferSettings.caFile.get())
-                try {
-                    ctx.caFileData = readFile(*caFile);
-                } catch (SystemError &) {
-                }
-        }
 
         enterChroot();
 
