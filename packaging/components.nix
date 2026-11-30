@@ -130,6 +130,7 @@ let
             !(stdenv.hostPlatform.isWindows || stdenv.hostPlatform.isCygwin)
             # build failure
             && !stdenv.hostPlatform.isStatic
+            && !scope.withStaticArchives
           )
           ''
             case "$mesonBuildType" in
@@ -185,6 +186,29 @@ let
       '';
     outputs = prevAttrs.outputs or [ "out" ] ++ [ "dev" ];
   };
+
+  staticArchivesLayer =
+    finalAttrs: prevAttrs:
+    lib.optionalAttrs scope.withStaticArchives {
+      mesonFlags = prevAttrs.mesonFlags or [ ] ++ [
+        (lib.mesonOption "default_library" "both")
+      ];
+      propagatedBuildInputs = prevAttrs.propagatedBuildInputs or [ ] ++ prevAttrs.buildInputs or [ ];
+      postFixup = prevAttrs.postFixup or "" + ''
+        for pc in "$dev"/lib/pkgconfig/*.pc; do
+          awk '
+            /^Requires(\.private)?:/ { sub(/^[^:]*:[ \t]*/, ""); if ($0 != "") req = req (req == "" ? "" : ", ") $0; next }
+            /^Libs(\.private)?:/ { sub(/^[^:]*:[ \t]*/, ""); if ($0 != "") libs = libs (libs == "" ? "" : " ") $0; next }
+            { print }
+            END {
+              if (req != "") print "Requires: " req
+              if (libs != "") print "Libs: " libs
+            }
+          ' "$pc" > "$pc.tmp"
+          mv "$pc.tmp" "$pc"
+        done
+      '';
+    };
 
   fixupStaticLayer = finalAttrs: prevAttrs: {
     postFixup =
@@ -341,6 +365,8 @@ in
   */
   withPluginCAPI = !(stdenv.hostPlatform.isWindows || stdenv.hostPlatform.isStatic);
 
+  withStaticArchives = false;
+
   /**
     A user-provided extension function to apply to each component derivation.
   */
@@ -450,6 +476,7 @@ in
     setVersionLayer
     mesonBuildLayer
     mesonLibraryLayer
+    staticArchivesLayer
     fixupStaticLayer
     enableSanitizersLayer
     enableClangTidyLayer
