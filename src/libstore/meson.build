@@ -255,15 +255,13 @@ configdata_priv.set_quoted('LSOF', lsof_program)
 
 configdata_priv.set_quoted('SSH_PROGRAM', get_option('ssh-program'))
 
-link_args = []
-
 wasmtime_required = get_option('wasm').disable_if(
   get_option('default_library') == 'static',
   error_message : 'Building with wasmtime and static linking is not supported',
 )
 
 if wasmtime_required.enabled()
-  link_args += '-lwasmtime'
+  deps_private_no_pkgconfig += cxx.find_library('wasmtime')
 endif
 
 configdata_priv.set('NIX_USE_WASMTIME', wasmtime_required.enabled().to_int())
@@ -404,7 +402,7 @@ this_library = library(
   config_priv_h,
   dependencies : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
   include_directories : include_dirs,
-  link_args : linker_export_flags + link_args,
+  link_args : linker_export_flags,
   prelink : prelink, # For C++ static initializers
   install : true,
   cpp_pch : do_pch ? [ 'pch/precompiled-headers.hh' ] : [],

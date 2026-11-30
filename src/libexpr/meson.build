@@ -78,15 +78,13 @@ endif
 # Used in public header. Affects ABI!
 configdata_pub.set('NIX_USE_BOEHMGC', bdw_gc.found().to_int())
 
-link_args = []
-
 wasmtime_required = get_option('wasm').disable_if(
   get_option('default_library') == 'static',
   error_message : 'Building with wasmtime and static linking is not supported',
 )
 
 if wasmtime_required.enabled()
-  link_args += '-lwasmtime'
+  deps_private_no_pkgconfig += cxx.find_library('wasmtime')
   # Added by packaging/wasmtime-tls-swap-activations.patch.
   if not cxx.has_function(
     'wasmtime_tls_swap_activations',
@@ -257,7 +255,7 @@ this_library = library(
   lexer_tab[1],
   dependencies : deps_public + deps_private + deps_public_no_pkgconfig + deps_private_no_pkgconfig,
   include_directories : include_dirs,
-  link_args : linker_export_flags + link_args,
+  link_args : linker_export_flags,
   link_whole : [ parser_library ],
   prelink : prelink, # For C++ static initializers
   install : true,
