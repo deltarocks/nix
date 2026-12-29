@@ -241,9 +241,13 @@ scope: {
     # TODO Before the next Nix release, upstream `boost193` (the final
     # 1.93.0) to Nixpkgs and use `pkgs.boost193` instead of this.
     pkgs.callPackage (pkgs.path + "/pkgs/development/libraries/boost/generic.nix") {
-      boost-build = pkgs.buildPackages.boost-build.override {
-        useBoost = self;
-      };
+      boost-build =
+        (pkgs.buildPackages.boost-build.override {
+          useBoost = self;
+        }).overrideAttrs
+          (old: {
+            patches = builtins.filter (p: baseNameOf p != "fix-clang-target.patch") old.patches;
+          });
       version = "1.93.0";
       src = pkgs.fetchurl {
         url = "https://archives.boost.io/beta/1.93.0.beta1/source/boost_1_93_0_b1.tar.bz2";
