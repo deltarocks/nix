@@ -5,6 +5,7 @@
 #include "nix/util/provenance.hh"
 
 #include <atomic>
+#include <deque>
 #include <thread>
 #include <future>
 
@@ -12,6 +13,8 @@ namespace nix {
 
 struct AsyncPathWriterImpl : AsyncPathWriter
 {
+    static constexpr size_t maxItemsPerRound = 500;
+
     ref<Store> store;
 
     struct Item
@@ -26,10 +29,16 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         std::promise<void> promise;
     };
 
+    struct Written
+    {
+        std::shared_future<void> future;
+        uint64_t position;
+    };
+
     struct State
     {
-        std::vector<Item> items;
-        std::unordered_map<StorePath, std::shared_future<void>> futures;
+        std::deque<Item> items;
+        std::unordered_map<StorePath, Written> futures;
         /* The number of items queued so far, and the number of those
            that have been written (or have failed). Items are written
            in the order they were queued. */
@@ -66,15 +75,15 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         workerThread = std::thread([&]() {
             while (true) {
                 std::vector<Item> items;
-                uint64_t batchEnd;
 
                 {
                     auto state(state_.lock());
                     state.wait(wakeupCV, [&] { return state->quit || !state->items.empty(); });
                     if (state->items.empty())
                         return;
-                    std::swap(items, state->items);
-                    batchEnd = state->queued;
+                    auto end = state->items.begin() + std::min(state->items.size(), maxItemsPerRound);
+                    items.assign(std::make_move_iterator(state->items.begin()), std::make_move_iterator(end));
+                    state->items.erase(state->items.begin(), end);
                 }
 
                 std::exception_ptr error;
@@ -91,7 +100,7 @@ struct AsyncPathWriterImpl : AsyncPathWriter
 
                 {
                     auto state(state_.lock());
-                    state->written = batchEnd;
+                    state->written += items.size();
                     if (error && !state->error)
                         state->error = error;
                     /* Set the error flags first, so that a thread that
@@ -144,7 +153,7 @@ struct AsyncPathWriterImpl : AsyncPathWriter
             return storePath;
 
         std::promise<void> promise;
-        state->futures.emplace(storePath, promise.get_future());
+        state->futures.emplace(storePath, Written{promise.get_future(), ++state->queued});
         state->items.push_back(
             Item{
                 .storePath = storePath,
@@ -156,11 +165,31 @@ struct AsyncPathWriterImpl : AsyncPathWriter
                 .provenance = provenance,
                 .promise = std::move(promise),
             });
-        state->queued++;
         pending.fetch_add(1, std::memory_order_release);
         wakeupCV.notify_all();
 
         return storePath;
+    }
+
+    void waitUntilWritten(uint64_t target)
+    {
+        auto start = state_.lock()->written;
+        if (start >= target)
+            return;
+
+        auto total = target - start;
+        uint64_t done = 0;
+        Activity act(*logger, lvlInfo, "WritingDerivations");
+        act.progress(done, total);
+
+        while (done < total) {
+            {
+                auto state(state_.lock());
+                state.wait(writtenCV, [&] { return state->written > start + done; });
+                done = std::min(state->written, target) - start;
+            }
+            act.progress(done, total);
+        }
     }
 
     void waitForPath(const StorePath & path) override
@@ -168,14 +197,15 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         if (pending.load(std::memory_order_acquire) == 0 && !anyFailed.load(std::memory_order_acquire))
             return;
 
-        auto future = ({
+        auto written = ({
             auto state = state_.lock();
             auto i = state->futures.find(path);
             if (i == state->futures.end())
                 return;
             i->second;
         });
-        future.get();
+        waitUntilWritten(written.position);
+        written.future.get();
     }
 
     void waitForAllPaths() override
@@ -186,9 +216,9 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         /* Wait for the items queued before this call, but not for
            items queued concurrently by other threads, so that we
            can't be starved. */
+        auto target = state_.lock()->queued;
+        waitUntilWritten(target);
         auto state(state_.lock());
-        auto target = state->queued;
-        state.wait(writtenCV, [&] { return state->written >= target; });
         if (auto error = std::exchange(state->error, nullptr)) {
             hasError.store(false, std::memory_order_release);
             std::rethrow_exception(error);
@@ -236,12 +266,13 @@ struct AsyncPathWriterImpl : AsyncPathWriter
         Store::PathsSource sources;
         uint64_t sourcesBytes = 0;
         RepairFlag repair = NoRepair;
+        auto nullLogger = makeNullLogger();
+        Activity act(*nullLogger, actUnknown);
 
         auto flush = [&]() {
             if (sources.empty())
                 return;
-            Activity act(*logger, lvlDebug, actUnknown, fmt("adding %d paths to the store", sources.size()));
-            store->addMultipleToStore(std::move(sources), act, repair);
+            store->addMultipleToStore(std::move(sources), act, repair, NoCheckSigs);
             sources.clear();
             sourcesBytes = 0;
             repair = NoRepair;

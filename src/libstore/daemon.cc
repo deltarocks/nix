@@ -630,6 +630,7 @@ static void performOp(
                memory use. */
             bool inBatch = expected <= WorkerProto::addMultipleBatchPaths;
             uint64_t batchBytes = 0;
+            StorePathSet batchPaths;
 
             for (uint64_t i = 0; i < expected; ++i) {
                 auto info = WorkerProto::Serialise<ValidPathInfo>::read(
@@ -642,7 +643,9 @@ static void performOp(
                     });
                 info.ultimate = false;
 
-                if (inBatch && batchBytes + info.narSize > WorkerProto::addMultipleBatchBytes) {
+                if (inBatch
+                    && (info.narSize > WorkerProto::addMultipleBatchBytes - batchBytes
+                        || !batchPaths.insert(info.path).second)) {
                     inBatch = false;
                     for (auto & [batchInfo, batchSource] : batch)
                         store->addToStore(batchInfo, *batchSource, RepairFlag{repair}, checkSigs);
@@ -663,7 +666,8 @@ static void performOp(
             }
         }
         if (!batch.empty()) {
-            Activity act(*logger, lvlDebug, actUnknown);
+            auto nullLogger = makeNullLogger();
+            Activity act(*nullLogger, actUnknown);
             store->addMultipleToStore(std::move(batch), act, RepairFlag{repair}, checkSigs);
         }
         logger->stopWork();

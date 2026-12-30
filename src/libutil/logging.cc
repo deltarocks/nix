@@ -224,6 +224,13 @@ public:
     }
 };
 
+struct NullLogger : Logger
+{
+    void log(Verbosity lvl, std::string_view s) noexcept override {}
+
+    void logEI(const ErrorInfo & ei) noexcept override {}
+};
+
 } // namespace
 
 Verbosity verbosity = lvlInfo;
@@ -243,6 +250,11 @@ static void writeFullLogging(Descriptor fd, std::string_view s) noexcept
 void writeToStderr(std::string_view s) noexcept
 {
     writeFullLogging(getStandardError(), s);
+}
+
+std::unique_ptr<Logger> makeNullLogger()
+{
+    return std::make_unique<NullLogger>();
 }
 
 std::unique_ptr<Logger> makeSimpleLogger(bool printBuildLogs)
