@@ -900,8 +900,8 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
                              * derivation if we can also delete all its outputs, so visit the derivation outputs. */
                             if (gcSettings.keepDerivations && path->isDerivation())
                                 for (auto & [name, maybeOutPath] : queryPartialDerivationOutputMap(*path))
-                                    if (maybeOutPath && isValidPath(*maybeOutPath)
-                                        && queryPathInfo(*maybeOutPath)->deriver == path)
+                                    if (maybeOutPath && (!dead.contains(*maybeOutPath) || alive.contains(*maybeOutPath))
+                                        && isValidPath(*maybeOutPath) && queryPathInfo(*maybeOutPath)->deriver == path)
                                         enqueue(*maybeOutPath);
 
                             /* If keep-outputs is set, we only want to delete this path if we
