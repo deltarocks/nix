@@ -78,10 +78,7 @@ endif
 # Used in public header. Affects ABI!
 configdata_pub.set('NIX_USE_BOEHMGC', bdw_gc.found().to_int())
 
-wasmtime_required = get_option('wasm').disable_if(
-  get_option('default_library') == 'static',
-  error_message : 'Building with wasmtime and static linking is not supported',
-)
+wasmtime_required = get_option('wasm')
 
 if wasmtime_required.enabled()
   deps_private_no_pkgconfig += cxx.find_library('wasmtime')

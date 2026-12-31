@@ -33,9 +33,7 @@
   enableGC ? !stdenv.hostPlatform.isWindows,
 
   # Whether to use wasmtime for wasm integration in the Nix language evaluator
-  #
-  # Temporarily disabled when static linking due to Rust not compiling
-  enableWasm ? !stdenv.hostPlatform.isStatic,
+  enableWasm ? true,
 }:
 
 let
