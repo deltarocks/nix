@@ -71,6 +71,13 @@ rust.packages.stable.rustPlatform.buildRustPackage (finalAttrs: {
       mkdir -p $out
       cp -r target/${cargoShortTarget}/release/build/wasmtime-c-api-impl{-*,/*}/out/include $out/include
     ''
+    # https://github.com/rust-lang/rust/issues/104707
+    + lib.optionalString (enableStatic && stdenv.hostPlatform.isElf) ''
+      $LD -r --force-group-allocation --whole-archive $lib/lib/libwasmtime.a -o wasmtime.o
+      $OBJCOPY --wildcard --keep-global-symbol='wasm*' --keep-global-symbol='wasi*' wasmtime.o
+      rm $lib/lib/libwasmtime.a
+      $AR rcs $lib/lib/libwasmtime.a wasmtime.o
+    ''
     + lib.optionalString stdenv.hostPlatform.isDarwin ''
       install_name_tool -id \
         $lib/lib/libwasmtime.dylib \
